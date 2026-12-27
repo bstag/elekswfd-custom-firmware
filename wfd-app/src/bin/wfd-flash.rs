@@ -1,13 +1,17 @@
-//! wfd-flash: put the custom firmware on an EleksWFD clock over USB, backing it up first.
+//! wfd-flash: put the custom firmware on an EleksWFD / EleksWFD2 clock over USB, backing it up first.
 //!
-//!     wfd-flash                  back up, then flash the firmware built into this exe
-//!     wfd-flash --backup-only    just back up the whole flash
-//!     wfd-flash --restore FILE   write a backup back (e.g. to return to the stock firmware)
+//!     wfd-flash                         back up, then flash the matching firmware built into this exe
+//!     wfd-flash --backup-only           just back up the whole flash
+//!     wfd-flash --restore FILE          write a backup back (e.g. to return to the stock firmware)
+//!     wfd-flash --target wfd|wfd2       override auto-detected model
+//!     wfd-flash --port DEV              override auto-detected serial port
 //!     add --yes to skip the questions
 //!
-//! Every write starts with a full 4 MB backup, checked against the clock's own MD5, into
-//! Documents\WFD Clock backups. If the backup fails, nothing is written. A clock that already
-//! runs our firmware keeps its WiFi and settings (see wfd_app::flashplan).
+//! Supports both WFD1 (ESP32, CH340, 4 MB) and WFD2 (ESP32-S3, USB-Serial/JTAG, 8 MB).
+//! Every write starts with a full flash backup, checked against the clock's own MD5, into
+//! Documents/WFD Clock backups (or ~/WFD Clock backups on Linux/macOS). If the backup fails,
+//! nothing is written. A clock that already runs our firmware keeps its WiFi and settings
+//! (see wfd_app::flashplan).
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -17,16 +21,24 @@ use espflash::connection::{Connection, ResetAfterOperation, ResetBeforeOperation
 use espflash::flasher::Flasher;
 use espflash::target::{Chip, ProgressCallbacks};
 use serialport::{FlowControl, SerialPortType, UsbPortInfo};
-use wfd_app::{flashplan, link, usbdriver};
+use wfd_app::{
+    flashplan,
+    link::{self, ClockTarget},
+    usbdriver,
+};
 
-static MERGED: &[u8] = include_bytes!("../../../wfd-firmware/releases/wfd-clock-merged.bin");
-const VERSION_JSON: &str = include_str!("../../../wfd-firmware/releases/version.json");
+static MERGED_WFD: &[u8] = include_bytes!("../../../wfd-firmware/releases/wfd-clock-merged.bin");
+const VERSION_WFD_JSON: &str = include_str!("../../../wfd-firmware/releases/version.json");
+static MERGED_WFD2: &[u8] = include_bytes!("../../../wfd-firmware/releases/wfd2-clock-merged.bin");
+const VERSION_WFD2_JSON: &str = include_str!("../../../wfd-firmware/releases/version-wfd2.json");
 const FAST_BAUD: u32 = 460_800;
 
 struct Opts {
     yes: bool,
     backup_only: bool,
     restore: Option<PathBuf>,
+    target: Option<ClockTarget>,
+    port: Option<String>,
 }
 
 fn main() {
@@ -41,20 +53,46 @@ fn main() {
     std::process::exit(code);
 }
 
+fn chip_for(target: ClockTarget) -> Chip {
+    match target {
+        ClockTarget::Wfd => Chip::Esp32,
+        ClockTarget::Wfd2 => Chip::Esp32s3,
+    }
+}
+
+fn flash_size_for(target: ClockTarget) -> u32 {
+    match target {
+        ClockTarget::Wfd => flashplan::FLASH_SIZE,
+        ClockTarget::Wfd2 => flashplan::FLASH_SIZE_WFD2,
+    }
+}
+
+fn image_for(target: ClockTarget) -> (&'static [u8], &'static str) {
+    match target {
+        ClockTarget::Wfd => (MERGED_WFD, VERSION_WFD_JSON),
+        ClockTarget::Wfd2 => (MERGED_WFD2, VERSION_WFD2_JSON),
+    }
+}
+
 fn run() -> Result<(), String> {
     let opts = parse_args()?;
-    let shipped: serde_json::Value = serde_json::from_str(VERSION_JSON).map_err(|e| e.to_string())?;
+    let v1: serde_json::Value = serde_json::from_str(VERSION_WFD_JSON).map_err(|e| e.to_string())?;
+    let v2: serde_json::Value = serde_json::from_str(VERSION_WFD2_JSON).map_err(|e| e.to_string())?;
     println!("WFD Clock flasher {}", env!("CARGO_PKG_VERSION"));
-    println!("Firmware in this tool: {} (protocol {})\n", shipped["fw"].as_str().unwrap_or("?"), shipped["protocol"]);
+    println!("  WFD1 (ESP32):    {} (protocol {})", v1["fw"].as_str().unwrap_or("?"), v1["protocol"]);
+    println!("  WFD2 (ESP32-S3): {} (protocol {})\n", v2["fw"].as_str().unwrap_or("?"), v2["protocol"]);
 
-    // 1. the clock's port, and the app off it
-    let port = find_clock()?;
+    // 1. the clock's port & hardware target, and the app off it
+    let (port, target) = find_clock(opts.port.as_deref(), opts.target)?;
+    let flash_size = flash_size_for(target);
+    let flash_mb = flash_size / (1024 * 1024);
+    let (merged, _) = image_for(target);
     let restart_app = free_port(&port, opts.yes)?;
 
     // 2. what it runs now (our firmware answers CFG)
     print!("Checking what the clock runs... ");
     flush();
-    let mut ours = ask_cfg(&port);
+    let mut ours = ask_cfg(&port, target);
     match &ours {
         Some(fw) if opts.restore.is_none() && !opts.backup_only => {
             println!("our firmware ({fw}). Your WiFi and settings will be kept.")
@@ -65,14 +103,14 @@ fn run() -> Result<(), String> {
 
     // 3. back up everything first
     let backup = backup_path()?;
-    println!("\nBacking up the whole flash (4 MB, about 2 minutes) to\n  {}", backup.display());
-    let mut flasher = connect(&port)?;
+    println!("\nBacking up the whole flash ({flash_mb} MB, about 2 minutes) to\n  {}", backup.display());
+    let mut flasher = connect(&port, target)?;
     flasher
-        .read_flash(0, flashplan::FLASH_SIZE, 0x1000, 64, backup.clone())
+        .read_flash(0, flash_size, 0x1000, 64, backup.clone())
         .map_err(|e| format!("backup failed, nothing was written: {e}"))?;
     let size = std::fs::metadata(&backup).map(|m| m.len()).unwrap_or(0);
-    if size != u64::from(flashplan::FLASH_SIZE) {
-        return Err(format!("the backup is {size} bytes, not 4 MB; nothing was written"));
+    if size != u64::from(flash_size) {
+        return Err(format!("the backup is {size} bytes, not {flash_mb} MB; nothing was written"));
     }
     println!("Backup done and checked (MD5 matches the clock's own).");
     if ours.is_none() && opts.restore.is_none() && !opts.backup_only {
@@ -92,18 +130,18 @@ fn run() -> Result<(), String> {
     let restored;
     let (segments, what) = if let Some(file) = &opts.restore {
         restored = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-        if restored.len() as u32 != flashplan::FLASH_SIZE {
-            return Err(format!("{} isn't a 4 MB backup ({} bytes)", file.display(), restored.len()));
+        if restored.len() as u32 != flash_size {
+            return Err(format!("{} isn't a {flash_mb} MB backup ({} bytes)", file.display(), restored.len()));
         }
         (vec![(0, restored.as_slice())], format!("restore {}", file.display()))
     } else {
         let keep = ours.is_some();
         let what = if keep {
-            "write the new firmware and keep your settings".to_string()
+            format!("write the new {} firmware and keep your settings", target.label())
         } else {
-            "replace the stock firmware (your backup can put it back)".to_string()
+            format!("replace the stock {} firmware (your backup can put it back)", target.label())
         };
-        (flashplan::plan(MERGED, keep)?, what)
+        (flashplan::plan_for(merged, keep, flash_size)?, what)
     };
     if !opts.yes && !confirm(&format!("\nReady to {what}. Go ahead?"))? {
         reset(flasher);
@@ -132,15 +170,20 @@ fn run() -> Result<(), String> {
 }
 
 fn parse_args() -> Result<Opts, String> {
-    let mut o = Opts { yes: false, backup_only: false, restore: None };
+    let mut o = Opts { yes: false, backup_only: false, restore: None, target: None, port: None };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--yes" | "-y" => o.yes = true,
             "--backup-only" => o.backup_only = true,
             "--restore" => o.restore = Some(it.next().ok_or("--restore needs a backup file")?.into()),
+            "--target" => {
+                let name = it.next().ok_or("--target needs wfd or wfd2")?;
+                o.target = Some(ClockTarget::from_name(&name).ok_or_else(|| format!("unknown target {name:?} (expected wfd or wfd2)"))?);
+            }
+            "--port" => o.port = Some(it.next().ok_or("--port needs a serial port")?),
             "-h" | "--help" => {
-                println!("usage: wfd-flash [--backup-only | --restore FILE] [--yes]");
+                println!("usage: wfd-flash [--backup-only | --restore FILE] [--target wfd|wfd2] [--port DEV] [--yes]");
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument {other:?} (try --help)")),
@@ -149,20 +192,29 @@ fn parse_args() -> Result<Opts, String> {
     Ok(o)
 }
 
-fn find_clock() -> Result<String, String> {
+fn find_clock(port_override: Option<&str>, target_override: Option<ClockTarget>) -> Result<(String, ClockTarget), String> {
     print!("Looking for the clock on USB... ");
     flush();
-    if let Some(port) = link::find_port() {
-        println!("{port}");
-        return Ok(port);
+    if let Some(p) = port_override {
+        let target = target_override
+            .or_else(|| link::find_device().filter(|(dev, _)| dev == p).map(|(_, t)| t))
+            .unwrap_or(ClockTarget::Wfd);
+        println!("{p} ({})", target.label());
+        return Ok((p.to_string(), target));
+    }
+    if let Some((port, detected)) = link::find_device() {
+        let target = target_override.unwrap_or(detected);
+        println!("{port} ({})", target.label());
+        return Ok((port, target));
     }
     println!("not found.");
     Err(match usbdriver::check() {
-        Some(problem) => format!(
+        Some(problem) if problem.contains("CH340") => format!(
             "{problem}.\nWindows normally installs it by itself; if it hasn't, get CH341SER.EXE from\n  {}\nrun it, then unplug and replug the clock.",
             usbdriver::DRIVER_URL
         ),
-        None => "plug the clock into a USB 2.0 port (USB 3 ports can't put it into flashing mode)".into(),
+        Some(problem) => problem,
+        None => "clock not found on USB (for WFD1, plug into a USB 2.0 port)".into(),
     })
 }
 
@@ -171,27 +223,46 @@ fn free_port(port: &str, yes: bool) -> Result<bool, String> {
     if serialport::new(port, 115_200).open().is_ok() {
         return Ok(false);
     }
-    let app_running = Command::new("tasklist")
-        .args(["/FI", "IMAGENAME eq wfd-app.exe", "/NH"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).contains("wfd-app.exe"))
-        .unwrap_or(false);
-    if !app_running {
-        return Err(format!("{port} is in use by another program; close it and run this again"));
+    #[cfg(windows)]
+    {
+        let app_running = Command::new("tasklist")
+            .args(["/FI", "IMAGENAME eq wfd-app.exe", "/NH"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).contains("wfd-app.exe"))
+            .unwrap_or(false);
+        if !app_running {
+            return Err(format!("{port} is in use by another program; close it and run this again"));
+        }
+        if !yes && !confirm("The WFD Control app is using the clock's port. Stop it for now (it restarts after)?")? {
+            return Err("close WFD Control and run this again".into());
+        }
+        let _ = Command::new("taskkill").args(["/IM", "wfd-app.exe", "/F"]).output();
+        std::thread::sleep(Duration::from_millis(1000));
+        Ok(true)
     }
-    if !yes && !confirm("The WFD Control app is using the clock's port. Stop it for now (it restarts after)?")? {
-        return Err("close WFD Control and run this again".into());
+    #[cfg(not(windows))]
+    {
+        let _ = yes;
+        Err(format!("{port} is in use or unreadable; close other programs / check permissions and run this again"))
     }
-    let _ = Command::new("taskkill").args(["/IM", "wfd-app.exe", "/F"]).output();
-    std::thread::sleep(Duration::from_millis(1000));
-    Ok(true)
 }
 
 /// Ask over serial; our firmware replies `CFG {json}` (it may be restarting from the port opening).
-fn ask_cfg(port: &str) -> Option<String> {
-    let mut p = serialport::new(port, 115_200).timeout(Duration::from_millis(200)).dtr_on_open(false).open().ok()?;
-    let _ = p.write_data_terminal_ready(false);
-    let _ = p.write_request_to_send(false);
+fn ask_cfg(port: &str, target: ClockTarget) -> Option<String> {
+    let mut p = match target {
+        ClockTarget::Wfd2 => {
+            let mut p = serialport::new(port, 115_200).timeout(Duration::from_millis(200)).dtr_on_open(true).open().ok()?;
+            let _ = p.write_request_to_send(false);
+            let _ = p.write_data_terminal_ready(true);
+            p
+        }
+        ClockTarget::Wfd => {
+            let mut p = serialport::new(port, 115_200).timeout(Duration::from_millis(200)).dtr_on_open(false).open().ok()?;
+            let _ = p.write_data_terminal_ready(false);
+            let _ = p.write_request_to_send(false);
+            p
+        }
+    };
     let mut got = String::new();
     let start = Instant::now();
     let mut asked = Instant::now() - Duration::from_secs(1);
@@ -212,8 +283,8 @@ fn ask_cfg(port: &str) -> Option<String> {
     None
 }
 
-fn connect(port: &str) -> Result<Flasher, String> {
-    println!("Putting the clock into flashing mode...");
+fn connect(port: &str, target: ClockTarget) -> Result<Flasher, String> {
+    println!("Putting the {} clock into flashing mode...", target.label());
     let serial = serialport::new(port, 115_200)
         .flow_control(FlowControl::None)
         .open_native()
@@ -227,8 +298,12 @@ fn connect(port: &str) -> Result<Flasher, String> {
         })
         .unwrap_or(UsbPortInfo { vid: 0, pid: 0, serial_number: None, manufacturer: None, product: None });
     let conn = Connection::new(serial, info, ResetAfterOperation::HardReset, ResetBeforeOperation::DefaultReset, 115_200);
-    Flasher::connect(conn, true, true, false, Some(Chip::Esp32), Some(FAST_BAUD)).map_err(|e| {
-        format!("couldn't put the clock into flashing mode ({e}).\nUse a USB 2.0 port (USB 3 ports often can't), then try again")
+    Flasher::connect(conn, true, true, false, Some(chip_for(target)), Some(FAST_BAUD)).map_err(|e| {
+        if target == ClockTarget::Wfd {
+            format!("couldn't put the clock into flashing mode ({e}).\nUse a USB 2.0 port (USB 3 ports often can't), then try again")
+        } else {
+            format!("couldn't put the clock into flashing mode ({e})")
+        }
     })
 }
 
@@ -238,8 +313,11 @@ fn reset(flasher: Flasher) {
 }
 
 fn backup_path() -> Result<PathBuf, String> {
-    let docs = std::env::var_os("USERPROFILE").map(|h| Path::new(&h).join("Documents")).unwrap_or_else(|| ".".into());
-    let dir = docs.join("WFD Clock backups");
+    let base = std::env::var_os("USERPROFILE")
+        .map(|h| Path::new(&h).join("Documents"))
+        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+        .unwrap_or_else(|| ".".into());
+    let dir = base.join("WFD Clock backups");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     Ok(dir.join(flashplan::backup_name(&chrono::Local::now().format("%Y%m%d-%H%M%S").to_string())))
 }

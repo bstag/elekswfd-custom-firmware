@@ -1,7 +1,8 @@
 //! What wfd-flash writes (src/flashplan.rs), against the real shipped image.
-use wfd_app::flashplan::{FLASH_SIZE, backup_name, nvs, our_firmware, partitions, plan};
+use wfd_app::flashplan::{FLASH_SIZE, FLASH_SIZE_WFD2, backup_name, nvs, our_firmware, partitions, plan, plan_for};
 
 static MERGED: &[u8] = include_bytes!("../../wfd-firmware/releases/wfd-clock-merged.bin");
+static MERGED_WFD2: &[u8] = include_bytes!("../../wfd-firmware/releases/wfd2-clock-merged.bin");
 
 #[test]
 fn the_image_has_the_clocks_partition_table() {
@@ -73,4 +74,18 @@ fn our_firmware_is_recognised_inside_a_flash_image() {
     assert_eq!(firmware_in_image(&img).as_deref(), Some("wfd-clock Nov  3 2026 08:05:09"));
     assert_eq!(firmware_in_image(&[0xFF; 4096]), None);
     assert_eq!(firmware_in_image(b"stock firmware, EleksWFD, wfd-clock "), None);
+}
+
+#[test]
+fn wfd2_image_keeps_settings_and_uses_8mb_layout() {
+    let names: Vec<String> = partitions(MERGED_WFD2).into_iter().map(|p| p.name).collect();
+    assert_eq!(names, ["nvs", "otadata", "app0", "app1", "spiffs", "coredump"]);
+    let nvs = nvs(MERGED_WFD2).unwrap();
+    assert_eq!((nvs.offset, nvs.size), (0x9000, 0x5000));
+    assert!(MERGED_WFD2[0x9000..0xE000].iter().all(|&b| b == 0xFF));
+    let p = plan_for(MERGED_WFD2, true, FLASH_SIZE_WFD2).unwrap();
+    assert_eq!(p.len(), 2);
+    assert_eq!((p[0].0, p[0].1.len()), (0, 0x9000));
+    assert_eq!(p[1].0, 0xE000);
+    assert_eq!(p[1].1, &MERGED_WFD2[0xE000..]);
 }
