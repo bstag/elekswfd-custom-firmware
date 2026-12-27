@@ -39,6 +39,7 @@ void setup() {
   pinMode(27, INPUT);
   Wire.begin(SDA_PIN, SCL_PIN, 100000);
   delay(100);
+  rtcInit();
   tmInit(6);
   prefsLoad();                          // every saved setting (nvs_store.cpp)
   tmCmd(0xB0 | ((disp.brightness - 1) & 0x0F));
@@ -46,8 +47,8 @@ void setup() {
   gEng.bands = micState.bands;
   xTaskCreatePinnedToCore(micTask, "mic", 4096, nullptr, 1, nullptr, 0);
   wifiBegin();
-  Serial.printf("wfd-clock ready, style %d, bright %d, grid %d auto %d, msg mode %d auto %d, wifi %s\n",
-                disp.style, disp.brightness, standalone.gaN, standalone.gaAuto, standalone.msgMode,
+  Serial.printf("wfd-clock ready (rtc %s), style %d, bright %d, grid %d auto %d, msg mode %d auto %d, wifi %s\n",
+                rtcHasHardware() ? "ds3231" : "soft", disp.style, disp.brightness, standalone.gaN, standalone.gaAuto, standalone.msgMode,
                 standalone.omAuto, net.apMode ? "setup-AP" : "connecting");
 }
 

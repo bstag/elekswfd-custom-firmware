@@ -1,6 +1,7 @@
 // The panel and the RTC over I2C, and draw(): rebuilds the TM1680 RAM from the shared state.
 #include <Arduino.h>
 #include <Wire.h>
+#include <esp_timer.h>
 #include "clock_state.h"
 #include "buttons_alerts.h"
 #include "microphone.h"
@@ -28,18 +29,77 @@ static void tmFlush() {
 uint8_t bcd2dec(uint8_t v) { return (v >> 4) * 10 + (v & 0x0F); }
 static uint8_t dec2bcd(uint8_t v) { return ((v / 10) << 4) | (v % 10); }
 
+// Software wall-clock fallback when no DS3231 RTC is populated on the I2C bus (WFD2).
+// Backed by the 64-bit crystal-driven esp_timer_get_time() and kept in sync by NTP / SET.
+static bool hasDs3231 = false;
+static bool softRtcSet = false;
+static int64_t softBaseSec = 10957LL * 86400LL;   // 2000-01-01 00:00:00 (Sat)
+static int64_t softBaseUs = 0;
+
+static int64_t daysFromCivil(int y, int m, int d) {
+  y -= m <= 2;
+  int era = (y >= 0 ? y : y - 399) / 400;
+  unsigned yoe = (unsigned)(y - era * 400);
+  unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + (unsigned)d - 1;
+  unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return (int64_t)era * 146097 + (int64_t)doe - 719468;
+}
+
+static void civilFromDays(int64_t z, int &y, int &m, int &d) {
+  z += 719468;
+  int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+  unsigned doe = (unsigned)(z - era * 146097);
+  unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  y = (int)(yoe + era * 400);
+  unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  unsigned mp = (5 * doy + 2) / 153;
+  d = (int)(doy - (153 * mp + 2) / 5 + 1);
+  m = (int)(mp + (mp < 10 ? 3 : -9));
+  y += (m <= 2);
+}
+
+void rtcInit() {
+  Wire.beginTransmission(RTC);
+  hasDs3231 = (Wire.endTransmission() == 0);
+  softBaseUs = esp_timer_get_time();
+}
+
+bool rtcHasHardware() { return hasDs3231; }
+
 bool rtcRead(uint8_t *o) {
-  Wire.beginTransmission(RTC); Wire.write(0);
-  if (Wire.endTransmission() != 0) return false;
-  if (Wire.requestFrom(RTC, (uint8_t)7) != 7) return false;
-  for (int i = 0; i < 7; i++) o[i] = Wire.read();
+  if (hasDs3231) {
+    Wire.beginTransmission(RTC); Wire.write(0);
+    if (Wire.endTransmission() != 0) return false;
+    if (Wire.requestFrom(RTC, (uint8_t)7) != 7) return false;
+    for (int i = 0; i < 7; i++) o[i] = Wire.read();
+    return true;
+  }
+  int64_t sec = softBaseSec + (esp_timer_get_time() - softBaseUs) / 1000000LL;
+  int64_t days = sec >= 0 ? sec / 86400LL : (sec - 86399LL) / 86400LL;
+  int rem = (int)(sec - days * 86400LL);
+  int y, m, d;
+  civilFromDays(days, y, m, d);
+  int dow = (int)(((days + 3) % 7 + 7) % 7) + 1;   // 1=Mon..7=Sun (1970-01-01 = Thu = 4)
+  o[0] = dec2bcd(rem % 60);
+  o[1] = dec2bcd((rem / 60) % 60);
+  o[2] = dec2bcd(rem / 3600);
+  o[3] = (uint8_t)(dow & 0x07);
+  o[4] = dec2bcd(d);
+  o[5] = dec2bcd(m);
+  o[6] = dec2bcd((y >= 2000 ? y - 2000 : 0) % 100);
   return true;
 }
 uint8_t rtcStatus() {
+  if (!hasDs3231) return softRtcSet ? 0x00 : 0x80;
   Wire.beginTransmission(RTC); Wire.write(0x0F); Wire.endTransmission();
   Wire.requestFrom(RTC, (uint8_t)1); return Wire.read();
 }
 void rtcSet(int yy, int mo, int dd, int dow, int hh, int mi, int ss) {
+  softBaseSec = daysFromCivil(2000 + constrain(yy, 0, 99), constrain(mo, 1, 12), constrain(dd, 1, 31)) * 86400LL
+                + constrain(hh, 0, 23) * 3600LL + constrain(mi, 0, 59) * 60LL + constrain(ss, 0, 59);
+  softBaseUs = esp_timer_get_time();
+  softRtcSet = true;
+  if (!hasDs3231) return;
   Wire.beginTransmission(RTC); Wire.write(0);
   Wire.write(dec2bcd(ss)); Wire.write(dec2bcd(mi)); Wire.write(dec2bcd(hh));
   Wire.write(dow & 0x07); Wire.write(dec2bcd(dd)); Wire.write(dec2bcd(mo)); Wire.write(dec2bcd(yy));
