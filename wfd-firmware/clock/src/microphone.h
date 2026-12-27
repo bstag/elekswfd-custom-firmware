@@ -2,9 +2,8 @@
 // diagnostics.
 #pragma once
 #include <Arduino.h>
+#include "board_pins.h"
 #include "mic_dsp.h"
-
-static const int MIC_PIN = 32;        // microphone: GPIO32 / ADC1_CH4, behind an op-amp
 
 // Shared between micTask (core 0) and loop() (core 1).
 struct MicState {

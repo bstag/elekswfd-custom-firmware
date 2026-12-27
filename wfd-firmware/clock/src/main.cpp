@@ -6,6 +6,7 @@
 // setup(), loop() and the build stamp.
 #include <Arduino.h>
 #include <Wire.h>
+#include "board_pins.h"
 #include "clock_state.h"
 #include "grid_engine.h"
 #include "buttons_alerts.h"
@@ -27,16 +28,14 @@
 const char *FW_BUILD = "wfd-clock " __DATE__ " " __TIME__;
 const int fwProtocol = WFD_PROTOCOL;
 
-static const int SDA_PIN = 21, SCL_PIN = 22;
 static grid::Engine gEng(esp_random);
 static uint32_t gaStep = 0;
 static String line;
 
 void setup() {
   Serial.begin(115200);
-  pinMode(25, INPUT);
-  pinMode(26, INPUT);
-  pinMode(27, INPUT);
+  for (int i = 0; i < 3; i++) pinMode(BTN_PINS[i], BTN_PIN_MODE);
+  if (BUZZER_PIN >= 0) pinMode(BUZZER_PIN, OUTPUT);
   Wire.begin(SDA_PIN, SCL_PIN, 100000);
   delay(100);
   rtcInit();

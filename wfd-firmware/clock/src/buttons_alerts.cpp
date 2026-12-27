@@ -1,6 +1,7 @@
 // The three buttons, and the alert an alarm or the countdown timer raises.
 #include <Arduino.h>
 #include <WiFi.h>
+#include "board_pins.h"
 #include "clock_state.h"
 #include "clock_display.h"
 #include "wifi_link.h"
@@ -9,17 +10,35 @@
 Alerts alerts;
 
 static uint32_t alertAt = 0;
+static int lastBeepStep = -1;
 static const uint32_t ALERT_MAX_MS = 300000;   // an unanswered alert stops after 5 minutes
+
+static void buzzerTick() {
+  if (BUZZER_PIN < 0 || !alerts.kind) return;
+  int step = (int)(((millis() - alertAt) / 200) % 5);   // 1 s cycle: 2 beeps, 3 quiet beats
+  if (step == lastBeepStep) return;
+  lastBeepStep = step;
+  if (alerts.kind == ALERT_TIMER) {
+    if (step == 0) tone(BUZZER_PIN, 2000, 150);
+    else if (step == 1) tone(BUZZER_PIN, 2600, 150);
+  } else {
+    if (step == 0 || step == 1) tone(BUZZER_PIN, 2400, 140);
+  }
+}
 
 void startAlert(int kind) {
   alerts.kind = kind;
   alertAt = millis();
+  lastBeepStep = -1;
   disp.dirty = true;
+  buzzerTick();
   Serial.printf("ALERT %s\n", kind == ALERT_TIMER ? "timer" : "alarm");
 }
 void stopAlert() {
   if (!alerts.kind) return;
   alerts.kind = ALERT_NONE;
+  lastBeepStep = -1;
+  if (BUZZER_PIN >= 0) noTone(BUZZER_PIN);
   disp.dirty = true;
   Serial.println("ALERT off");
 }
@@ -29,6 +48,7 @@ bool extrasTick() {
   static int lastMinute = -1;
   if (alerts.cdEnd && (int32_t)(millis() - alerts.cdEnd) >= 0) { alerts.cdEnd = 0; startAlert(ALERT_TIMER); }
   if (alerts.kind && millis() - alertAt > ALERT_MAX_MS) stopAlert();
+  buzzerTick();
   int hh = bcd2dec(disp.now[2] & 0x3F), mi = bcd2dec(disp.now[1]), wd = constrain((disp.now[3] & 7) - 1, 0, 6);
   int minute = wd * 1440 + hh * 60 + mi;
   if (minute != lastMinute) {
@@ -56,10 +76,9 @@ void checkButtons() {
   static uint8_t prev[3] = {1, 1, 1};
   static uint32_t edgeAt[3] = {0, 0, 0};
   static bool used[3] = {false, false, false};   // this press already did something
-  const int pins[3] = {25, 26, 27};
   const uint32_t HOLD_MS = 2000;
   for (int i = 0; i < 3; i++) {
-    uint8_t v = digitalRead(pins[i]);
+    uint8_t v = digitalRead(BTN_PINS[i]);
     if (v != prev[i] && millis() - edgeAt[i] > 40) {   // debounced edge
       prev[i] = v;
       edgeAt[i] = millis();
