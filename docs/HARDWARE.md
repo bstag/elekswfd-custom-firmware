@@ -72,7 +72,7 @@ Panel elements (all mapped in `wfd-firmware/clock/src/clock_panel.h`):
 | 7×7 grid | 49 | + a separate border **frame** (12 LEDs) |
 | Spectrum columns | 2 × 12 | |
 | CPU/GPU/RAM bars | 3 × 20 | + labels + `%` signs |
-| Weekday indicators | 7 | Mon–Sat use 2 LEDs, **Sun only 1** (so it reads dimmer) |
+| Weekday indicators | 7 | 2 LEDs each (Mon–Sat in bytes 24–25; Sun splits its 2nd LED into byte 1 bit 2) |
 | Top‑row icons | 13 | speaker, mic, headphones, vinyl, mixer, monitor, tower, server, clock, hourglass, battery, calendar, wifi |
 | ELEKSMAKER logo | 4 bytes | |
 

@@ -48,12 +48,22 @@ void rtcSet(int yy, int mo, int dd, int dow, int hh, int mi, int ss) {
   Wire.beginTransmission(RTC); Wire.write(0x0F); Wire.write(st & 0x7F); Wire.endTransmission();
 }
 
-struct Day { uint8_t byte, mask; };
+struct Day { uint8_t byte, mask, byte2, mask2; };
 static const Day DAYS[7] = {
-  {DAY_MON_BYTE, DAY_MON_MASK}, {DAY_TUE_BYTE, DAY_TUE_MASK}, {DAY_WED_BYTE, DAY_WED_MASK},
-  {DAY_THU_BYTE, DAY_THU_MASK}, {DAY_FRI_BYTE, DAY_FRI_MASK}, {DAY_SAT_BYTE, DAY_SAT_MASK},
-  {DAY_SUN_BYTE, DAY_SUN_MASK},
+  {DAY_MON_BYTE, DAY_MON_MASK, 0, 0}, {DAY_TUE_BYTE, DAY_TUE_MASK, 0, 0},
+  {DAY_WED_BYTE, DAY_WED_MASK, 0, 0}, {DAY_THU_BYTE, DAY_THU_MASK, 0, 0},
+  {DAY_FRI_BYTE, DAY_FRI_MASK, 0, 0}, {DAY_SAT_BYTE, DAY_SAT_MASK, 0, 0},
+  {DAY_SUN_BYTE, DAY_SUN_MASK, DAY_SUN_BYTE2, DAY_SUN_MASK2},
 };
+
+// Bytes 0..11 hold both the 6 14-seg message chars and the top-row LEDs (SUN's 2nd LED and
+// the top-row icons). Mask out the top-row bits so writing text never clobbers them.
+static void putMsgRam(const uint8_t src[12]) {
+  for (int i = 0; i < 12; i++) {
+    uint8_t m = (i & 1) ? 0xF3 : 0xF7;   // odd: bits 2-3 are top-row; even: bit 3 is top-row
+    ram[i] = (ram[i] & ~m) | (src[i] & m);
+  }
+}
 
 static void drawGrid(const uint8_t *rows, bool frame) {   // rows[r] bit c = cell (r,c)
   for (int r = 0; r < 7; r++)
@@ -72,12 +82,14 @@ static void drawWeatherWord() {
 }
 
 static void drawTemp() {
+  uint8_t buf[12] = {0};
   int t = wx.temp, neg = t < 0; if (neg) t = -t;
-  ram[ALNUM_LO[5]] = wx.unit ? CH_C : CH_F;         // rightmost char: F or C
-  ram[ALNUM_LO[4]] = DIGIT_FONT[t % 10];           // units
-  if (t >= 10) ram[ALNUM_LO[3]] = DIGIT_FONT[(t / 10) % 10];   // tens
-  if (t >= 100) ram[ALNUM_LO[2]] = DIGIT_FONT[(t / 100) % 10]; // hundreds
-  if (neg) ram[ALNUM_LO[t >= 10 ? 2 : 3]] = 0x04;  // minus sign = middle segment
+  buf[ALNUM_LO[5]] = wx.unit ? CH_C : CH_F;         // rightmost char: F or C
+  buf[ALNUM_LO[4]] = DIGIT_FONT[t % 10];            // units
+  if (t >= 10) buf[ALNUM_LO[3]] = DIGIT_FONT[(t / 10) % 10];   // tens
+  if (t >= 100) buf[ALNUM_LO[2]] = DIGIT_FONT[(t / 100) % 10]; // hundreds
+  if (neg) buf[ALNUM_LO[t >= 10 ? 2 : 3]] = 0x04;   // minus sign = middle segment
+  putMsgRam(buf);
 }
 
 static void drawBar(const uint8_t *BY, const uint8_t *MK, int pct,
@@ -137,6 +149,12 @@ void render6(const String &s, int start, uint8_t *out) {   // out[12]
   }
 }
 
+static void putMsgText(const String &s, int start) {
+  uint8_t buf[12];
+  render6(s, start, buf);
+  putMsgRam(buf);
+}
+
 void draw() {
   memset(ram, 0, sizeof ram);
   const Standalone &sa = standalone;
@@ -152,7 +170,10 @@ void draw() {
     ram[DIGIT_BYTE[i]] = (i == 0 && blankTens) ? 0 : DIGIT_FONT[d6[i] % 10];
   for (int i = 0; i < 2; i++) ram[COLON_BYTE[i]] |= COLON_MASK[i];
   int dow = t[3] & 0x07;
-  if (dow >= 1 && dow <= 7) ram[DAYS[dow - 1].byte] |= DAYS[dow - 1].mask;
+  if (dow >= 1 && dow <= 7) {
+    ram[DAYS[dow - 1].byte] |= DAYS[dow - 1].mask;
+    if (DAYS[dow - 1].mask2) ram[DAYS[dow - 1].byte2] |= DAYS[dow - 1].mask2;
+  }
   bool specLive = live.specTime.within(600);        // PC audio (clears if the PC went quiet)
   bool appOn = live.appTime.within(APP_ON_MS);
   bool micLive = !specLive && sa.micAuto && !appOn && millis() - micState.frameAt < 500;
@@ -166,9 +187,9 @@ void draw() {
   bool wxLive = wxFresh();
   if (wxLive) drawWeatherWord();
   if (live.msgTime.within(1500)) {                  // live scrolling text from the app
-    for (int i = 0; i < 12; i++) ram[i] = live.msgRam[i];
+    putMsgRam(live.msgRam);
   } else if (!appOn && sa.omAuto && !sa.engTemp) {  // app off -> on-device message engine
-    for (int i = 0; i < 12; i++) ram[i] = sa.engRam[i];
+    putMsgRam(sa.engRam);
   } else if (wxLive) {
     drawTemp();                                     // live temperature
   }
@@ -186,15 +207,15 @@ void draw() {
   if (alerts.cdEnd) {                             // countdown on the message line (bytes 0..11)
     char buf[8];
     extras::timerText(timerLeft(), buf);
-    render6(String(buf), 0, ram);
+    putMsgText(String(buf), 0);
   }
   if (infoOn()) {                                 // notice from a held button, over the message line
-    if (disp.infoText.length() <= 6) render6(disp.infoText, 0, ram);
-    else { String d = disp.infoText + "   "; render6(d + d, disp.infoPos % d.length(), ram); }
+    if (disp.infoText.length() <= 6) putMsgText(disp.infoText, 0);
+    else { String d = disp.infoText + "   "; putMsgText(d + d, disp.infoPos % d.length()); }
   }
   if (alerts.kind) {                               // flash: everything on, then the reason
     if ((millis() / 400) % 2) memset(ram, 0xFF, sizeof ram);
-    else render6(String(alerts.kind == ALERT_TIMER ? " TIMER" : " ALARM"), 0, ram);
+    else putMsgText(String(alerts.kind == ALERT_TIMER ? " TIMER" : " ALARM"), 0);
   }
   tmFlush();
 }
