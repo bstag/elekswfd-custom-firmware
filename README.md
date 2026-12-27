@@ -2,15 +2,15 @@
 
 [![CI](https://github.com/bstag/elekswfd-custom-firmware/actions/workflows/ci.yml/badge.svg)](https://github.com/bstag/elekswfd-custom-firmware/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/bstag/elekswfd-custom-firmware)](https://github.com/bstag/elekswfd-custom-firmware/releases/latest)
-![platform](https://img.shields.io/badge/platform-ESP32--WROOM--32D-0A7BBB)
+![platform](https://img.shields.io/badge/platform-ESP32%20%2F%20ESP32--S3-0A7BBB)
 ![build](https://img.shields.io/badge/build-PlatformIO%20%2F%20Arduino-FF7F00)
 ![updates](https://img.shields.io/badge/updates-OTA%20over%20WiFi-2f7a52)
 ![interface](https://img.shields.io/badge/UI-phone%20web%20%2B%20PC%20app-72d3ff)
 ![license](https://img.shields.io/badge/license-MIT-brightgreen)
 
-Open replacement firmware and a PC companion app for the **EleksMaker EleksWFD** desk
-clock (the LED‑matrix "word/weather/spectrum" clock). The stock firmware and its
-unmaintained Windows tool are replaced entirely, turning the clock into a fully
+Open replacement firmware and a PC companion app for the **EleksMaker EleksWFD** and
+**EleksWFD2** desk clocks (the LED‑matrix "word/weather/spectrum" clocks). The stock firmware
+and its unmaintained Windows tool are replaced entirely, turning the clock into a fully
 controllable, WiFi‑connected device.
 
 | PC app dashboard | The clock's own page (phone) | Grid animator |
@@ -29,13 +29,15 @@ or just flash the result and use it.
 
 ## What it does
 
-Runs on an **ESP32‑WROOM‑32D** driving a **TM1680** LED matrix, a **DS3231** RTC, three
-buttons, and an electret mic.
+Runs on **EleksWFD** (**ESP32‑WROOM‑32D**, 4 MB flash, CH340 USB, DS3231 RTC) and **EleksWFD2**
+(**ESP32‑S3**, 8 MB flash, native USB‑Serial/JTAG, software RTC + alert buzzer), driving the
+**TM1680** LED matrix, three buttons, and an electret mic.
 
 **Standalone (no PC — over WiFi):**
 - Self‑correcting **NTP time**, DST‑aware, **12‑ or 24‑hour**
 - **Weather** (word + temperature) and a **forecast** fetched directly from Open‑Meteo
-- **Alarms** (up to 4, with weekdays) and a **countdown timer** that flash the display (no speaker)
+- **Alarms** (up to 4, with weekdays) and a **countdown timer** that flash the display (and
+  sound the built‑in buzzer on WFD2)
 - A **web dashboard** on the clock (live preview, every setting) plus a basic **phone control panel** (brightness, weather location/units, timezone, message
   line, standalone toggles) and a tap‑to‑pick **WiFi setup** page
 - **OTA firmware updates** with one click in the PC app, or from the browser — no USB after the
@@ -73,10 +75,12 @@ pip install esptool pyserial
 python wfd-firmware/flash_usb.py
 ```
 (The firmware files are also attached to each [release](https://github.com/bstag/elekswfd-custom-firmware/releases/latest).)
-Use a **USB 2.0 port** — the CH340 bridge won't enter flashing mode on USB 3. Windows
-installs the CH340 USB driver by itself; if the clock gets no COM port, the script tells you
-where to get it. See [docs/FLASHING.md](docs/FLASHING.md) if it won't connect. (Developers can instead
-`cd wfd-firmware/clock && pio run -t upload`.)
+Both `wfd-flash` and `flash_usb.py` auto‑detect WFD1 (ESP32) vs WFD2 (ESP32‑S3). For **WFD1**,
+use a **USB 2.0 port** — the CH340 bridge won't enter flashing mode on USB 3 (WFD2 uses native
+ESP32‑S3 USB‑Serial/JTAG and has no USB 2.0 or CH340 driver requirement). See
+[docs/FLASHING.md](docs/FLASHING.md) if it won't connect. (Developers can instead
+`cd wfd-firmware/clock && pio run -e wfd -t upload` for WFD1, or `pio run -e wfd2 -t upload`
+for WFD2.)
 
 ### 2. Connect it to WiFi (phone, one time)
 On first boot the clock hosts a **"WFD-Setup"** WiFi network. Join it, a setup page
