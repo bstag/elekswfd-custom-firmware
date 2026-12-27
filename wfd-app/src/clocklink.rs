@@ -383,6 +383,7 @@ impl ClockLink {
     fn take_clock_config(&mut self, config: Option<serde_json::Map<String, serde_json::Value>>) -> bool {
         let link = self.link();
         let (fw, protocol) = link.version();
+        let target = link.target();
         let ip = link.clock_ip();
         let pw_set = link.web_password_set();
         let problem = link.problem();
@@ -393,6 +394,8 @@ impl ClockLink {
                 st.clock = Some(c);
                 st.clock_read_at = Some(std::time::Instant::now());
                 st.clock_fw = fw;
+                st.clock_target = target;
+                st.release = self.ctx.release_for(st.clock_target.as_deref()).0.cloned();
                 st.clock_protocol = protocol;
                 st.clock_pw_set = pw_set;
                 st.link_problem = problem;

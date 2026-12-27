@@ -43,6 +43,7 @@ pub struct State {
     pub link: Option<String>,               // "usb" | "wifi" while connected — always serialized (the dashboard checks the key)
     pub clock_ip: Option<String>,
     pub clock_fw: Option<String>,
+    pub clock_target: Option<String>,       // "wfd" (ESP32) or "wfd2" (ESP32-S3), None = unknown/older WFD1
     pub clock_protocol: Option<u32>,
     pub clock_pw_set: Option<bool>,         // the clock has a web password (None = unknown)
     pub release: Option<Release>,

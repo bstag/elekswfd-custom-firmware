@@ -27,6 +27,8 @@ use wfd_app::{applog, audio, clocklink, config, link, metrics, release::{self, R
 /// The firmware this app ships (wfd-firmware/releases, made by make_release.py).
 const VERSION_JSON: &str = include_str!("../../wfd-firmware/releases/version.json");
 static FIRMWARE: &[u8] = include_bytes!("../../wfd-firmware/releases/wfd-clock-firmware.bin");
+const VERSION_WFD2_JSON: &str = include_str!("../../wfd-firmware/releases/version-wfd2.json");
+static FIRMWARE_WFD2: &[u8] = include_bytes!("../../wfd-firmware/releases/wfd2-clock-firmware.bin");
 
 const DEFAULT_ADDR: &str = "127.0.0.1:8737";
 const WEATHER_EVERY: Duration = Duration::from_secs(900);
@@ -58,7 +60,8 @@ fn parse_args() -> Result<Args, String> {
             "--addr" => args.addr = it.next().ok_or("--addr needs host:port")?,
             "-V" | "--version" => {
                 let fw = embedded_release().map_or("?".into(), |r| format!("{} (protocol {})", r.fw, r.protocol));
-                println!("wfd-app {}, ships {fw}", env!("CARGO_PKG_VERSION"));
+                let fw2 = embedded_release_wfd2().map_or("?".into(), |r| format!("{} (protocol {})", r.fw, r.protocol));
+                println!("wfd-app {}, ships WFD1 {fw} / WFD2 {fw2}", env!("CARGO_PKG_VERSION"));
                 std::process::exit(0);
             }
             "-h" | "--help" => {
@@ -78,9 +81,14 @@ fn default_config_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("wfd_config.json"))
 }
 
-/// The shipped release (None if its version.json is malformed).
+/// The shipped WFD1 release (None if its version.json is malformed).
 fn embedded_release() -> Option<Release> {
     release::parse_release(VERSION_JSON.as_bytes())
+}
+
+/// The shipped WFD2 (ESP32-S3) release (None if its version-wfd2.json is malformed).
+fn embedded_release_wfd2() -> Option<Release> {
+    release::parse_release(VERSION_WFD2_JSON.as_bytes())
 }
 
 /// A windowed (release) build has no console; if a terminal started us, write to that one.
@@ -136,7 +144,10 @@ fn main() {
         default_panic(info);
     }));
 
-    let ctx = Arc::new(Ctx::new(args.config.clone(), embedded_release(), FIRMWARE));
+    let ctx = Arc::new(
+        Ctx::new(args.config.clone(), embedded_release(), FIRMWARE)
+            .with_wfd2(embedded_release_wfd2(), FIRMWARE_WFD2),
+    );
     if !args.config.exists()
         && let Err(e) = config::save(&args.config, &ctx.settings())
     {

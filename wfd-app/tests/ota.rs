@@ -148,6 +148,30 @@ fn update_uploads_the_shipped_firmware() {
 }
 
 #[test]
+fn update_uploads_wfd2_firmware_for_wfd2_clock() {
+    const FW2: &[u8] = b"\xe9wfd2-esp32s3";
+    let path = std::env::temp_dir()
+        .join("wfd-ota-test-does-not-exist")
+        .join("wfd_config.json");
+    let rel1 = Release { fw: "wfd-clock WFD1".into(), protocol: 6 };
+    let rel2 = Release { fw: "wfd-clock WFD2".into(), protocol: 6 };
+    let ctx = Arc::new(Ctx::new(path, Some(rel1), FIRMWARE).with_wfd2(Some(rel2), FW2));
+    ctx.state().clock_target = Some("wfd2".into());
+    let (h, calls) = hooks(
+        Some("10.0.0.9"),
+        || Ok(()),
+        |ip, fw| (ip, fw) == ("10.0.0.9", "wfd-clock WFD2"),
+    );
+    assert!(update_clock_with(&ctx, h));
+    let up = wait_update(&ctx);
+    assert_eq!(up.state, "done");
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [("10.0.0.9".to_string(), FW2.to_vec(), String::new())]
+    );
+}
+
+#[test]
 fn lost_reply_still_counts_if_the_clock_runs_the_new_build() {
     let ctx = ctx_with_release();
     // the clock restarted before its reply arrived

@@ -18,18 +18,27 @@ pub struct UsbDevice {
 }
 
 const CH340_ID: &str = "VID_1A86&PID_7523";
+const WFD2_ID: &str = "VID_303A&PID_1001";
 const CM_PROB_FAILED_INSTALL: u32 = 28;
 
-/// What's wrong with a plugged-in CH340, if anything (None: not plugged in, or working).
+/// What's wrong with a plugged-in clock USB interface (WFD1 CH340 or WFD2 ESP32-S3), if anything
+/// (None: not plugged in, or working).
 pub fn diagnose(devices: &[UsbDevice]) -> Option<String> {
-    let dev = devices
-        .iter()
-        .find(|d| d.instance_id.to_ascii_uppercase().contains(CH340_ID))?;
+    let (dev, label) = devices.iter().find_map(|d| {
+        let up = d.instance_id.to_ascii_uppercase();
+        if up.contains(CH340_ID) {
+            Some((d, "CH340"))
+        } else if up.contains(WFD2_ID) {
+            Some((d, "ESP32-S3 USB-Serial/JTAG"))
+        } else {
+            None
+        }
+    })?;
     match dev.problem {
-        CM_PROB_FAILED_INSTALL => Some("the clock is plugged in, but Windows has no driver for it (CH340)".into()),
+        CM_PROB_FAILED_INSTALL => Some(format!("the clock is plugged in, but Windows has no driver for it ({label})")),
         0 if dev.driver_loaded => None,
-        0 => Some("the clock is plugged in, but its USB driver (CH340) isn't loaded".into()),
-        code => Some(format!("the clock is plugged in, but Windows reports a problem with its USB driver (CH340, code {code})")),
+        0 => Some(format!("the clock is plugged in, but its USB driver ({label}) isn't loaded")),
+        code => Some(format!("the clock is plugged in, but Windows reports a problem with its USB driver ({label}, code {code})")),
     }
 }
 

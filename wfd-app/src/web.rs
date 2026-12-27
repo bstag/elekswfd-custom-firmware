@@ -171,17 +171,19 @@ pub fn status(ctx: &Ctx) -> Value {
     }
     shown.insert("clock_pass".into(), json!(""));
 
+    let active_release = ctx.release_for(st.clock_target.as_deref()).0.or(st.release.as_ref());
     let (compat, update_available) = crate::release::firmware_status(
         st.connected,
         st.clock.is_some(),
         st.clock_fw.as_deref(),
         st.clock_protocol,
-        st.release.as_ref(),
+        active_release,
     );
     let mut state = match serde_json::to_value(&*st) {
         Ok(Value::Object(m)) => m,
         _ => Map::new(),
     };
+    state.insert("release".into(), json!(active_release));
     // Python keeps the battery at the top level only; state.metrics is {cpu, gpu, ram}.
     if let Some(Value::Object(m)) = state.get_mut("metrics") {
         m.remove("battery");
@@ -217,7 +219,9 @@ fn post(ctx: &Arc<Ctx>, req: &mut Request) -> Reply {
     match req.url() {
         "/api/set" => api_set(ctx, body),
         "/api/update_clock" => {
-            if ctx.state().release.is_none() {
+            let target = ctx.state().clock_target.clone();
+            let has_release = ctx.release_for(target.as_deref()).0.is_some();
+            if !has_release {
                 json_reply(
                     400,
                     json!({"error": "no firmware in wfd-firmware/releases"}),

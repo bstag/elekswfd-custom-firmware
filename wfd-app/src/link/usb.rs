@@ -1,6 +1,9 @@
 //! The USB transport: [`UsbLink`] over a [`SerialIo`], and the real serial port.
 
-use super::{BAUD, Clock, Link, LinkLost, SerialIo, error_text, find_port, frame_cmd, is_slow_patch, per_key};
+use super::{
+    BAUD, Clock, ClockTarget, Link, LinkLost, SerialIo, error_text, find_device, frame_cmd,
+    is_slow_patch, per_key,
+};
 use crate::ctx::ClockReply;
 use serde_json::{Map, Value};
 use std::io::{self, Read, Write};
@@ -18,6 +21,7 @@ pub struct UsbLink {
     clock: Rc<dyn Clock>,
     name: String,
     fw: Option<String>,
+    target: Option<String>,
     protocol: Option<u32>,
     ip: Option<String>,
     pw_set: Option<bool>,
@@ -28,11 +32,13 @@ pub struct UsbLink {
 impl UsbLink {
     pub fn new(s: Box<dyn SerialIo>, clock: Rc<dyn Clock>) -> Self {
         let name = s.port_name();
+        let target = s.serial_target().map(|t| t.as_str().to_string());
         UsbLink {
             s,
             clock,
             name,
             fw: None,
+            target,
             protocol: None,
             ip: None,
             pw_set: None,
@@ -93,6 +99,10 @@ impl Link for UsbLink {
         (self.fw.clone(), self.protocol)
     }
 
+    fn target(&self) -> Option<String> {
+        self.target.clone()
+    }
+
     fn clock_ip(&self) -> Option<String> {
         self.ip.clone()
     }
@@ -132,6 +142,9 @@ impl Link for UsbLink {
         };
         // the build info travels with the settings but isn't one
         self.fw = c.remove("_fw").and_then(|v| v.as_str().map(str::to_owned));
+        if let Some(t) = c.remove("_target").and_then(|v| v.as_str().map(str::to_owned)) {
+            self.target = Some(t);
+        }
         self.protocol = c
             .remove("_protocol")
             .and_then(|v| v.as_u64())
@@ -192,6 +205,7 @@ impl Link for UsbLink {
 pub struct RealSerial {
     port: Option<Box<dyn serialport::SerialPort>>,
     name: String,
+    target: Option<ClockTarget>,
     buf: Vec<u8>,
 }
 
@@ -204,6 +218,10 @@ impl SerialIo for RealSerial {
 
     fn is_open(&self) -> bool {
         self.port.is_some()
+    }
+
+    fn serial_target(&self) -> Option<ClockTarget> {
+        self.target
     }
 
     fn write(&mut self, data: &[u8]) -> io::Result<()> {
@@ -250,21 +268,39 @@ fn closed() -> io::Error {
     io::Error::new(io::ErrorKind::NotConnected, "port closed")
 }
 
-/// Open the clock's serial port: 115200 baud, DTR/RTS low (so the ESP32 doesn't reset),
-/// 1 s read timeout. None if it isn't plugged in or can't be opened.
+/// Open the clock's serial port at 115200 baud without resetting it (DTR/RTS low for WFD1's
+/// CH340; RTS low + DTR high for WFD2's ESP32-S3 USB-Serial/JTAG), 1 s read timeout.
+/// None if it isn't plugged in or can't be opened.
 pub fn open_serial() -> Option<RealSerial> {
-    let name = find_port()?;
-    let mut port = serialport::new(&name, BAUD)
-        .timeout(READ_TIMEOUT)
-        .dtr_on_open(false)
-        .open()
-        .ok()?;
-    let _ = port.write_data_terminal_ready(false);
-    let _ = port.write_request_to_send(false);
+    let (name, target) = find_device()?;
+    let mut port = match target {
+        ClockTarget::Wfd2 => {
+            let mut p = serialport::new(&name, BAUD)
+                .timeout(READ_TIMEOUT)
+                .dtr_on_open(true)
+                .open()
+                .ok()?;
+            let _ = p.write_request_to_send(false);
+            let _ = p.write_data_terminal_ready(true);
+            p
+        }
+        ClockTarget::Wfd => {
+            let mut p = serialport::new(&name, BAUD)
+                .timeout(READ_TIMEOUT)
+                .dtr_on_open(false)
+                .open()
+                .ok()?;
+            let _ = p.write_data_terminal_ready(false);
+            let _ = p.write_request_to_send(false);
+            p
+        }
+    };
+    let _ = &mut port;
     std::thread::sleep(Duration::from_millis(200));
     Some(RealSerial {
         port: Some(port),
         name,
+        target: Some(target),
         buf: Vec::new(),
     })
 }

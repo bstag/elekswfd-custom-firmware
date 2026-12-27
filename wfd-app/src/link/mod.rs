@@ -24,7 +24,7 @@ mod wifi;
 
 pub use find::{
     Net, NotReached, Reach, RealNet, avoid_port, find_answering_clock_ip, find_answering_clock_ip_with,
-    find_clock_ip, find_clock_ip_with, find_port, load_last_ip, open_wifi, open_wifi_with,
+    find_clock_ip, find_clock_ip_with, find_device, find_port, load_last_ip, open_wifi, open_wifi_with,
     remember_ip,
 };
 pub use json::{base64, basic_auth, frame_cmd, per_key, truthy};
@@ -39,10 +39,46 @@ use std::fmt::{self, Display};
 use std::io;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// The clock's USB-serial chip (CH340).
+/// The WFD1 clock's USB-serial chip (CH340).
 pub const CH340_VID: u16 = 0x1A86;
 pub const CH340_PID: u16 = 0x7523;
+/// The WFD2 clock's native ESP32-S3 USB-Serial/JTAG interface.
+pub const WFD2_VID: u16 = 0x303A;
+pub const WFD2_PID: u16 = 0x1001;
 pub const BAUD: u32 = 115_200;
+
+/// Hardware revision of the connected clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClockTarget {
+    /// EleksWFD (ESP32, CH340, 4 MB flash).
+    Wfd,
+    /// EleksWFD2 (ESP32-S3, USB-Serial/JTAG, 8 MB flash).
+    Wfd2,
+}
+
+impl ClockTarget {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ClockTarget::Wfd => "wfd",
+            ClockTarget::Wfd2 => "wfd2",
+        }
+    }
+
+    pub fn from_name(s: &str) -> Option<Self> {
+        match s {
+            "wfd" => Some(ClockTarget::Wfd),
+            "wfd2" => Some(ClockTarget::Wfd2),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ClockTarget::Wfd => "WFD (ESP32)",
+            ClockTarget::Wfd2 => "WFD2 (ESP32-S3)",
+        }
+    }
+}
 /// The clock's UDP display port.
 pub const UDP_PORT: u16 = 4210;
 /// mDNS wait: the clock sometimes answers only after ~1.2 s.
@@ -115,6 +151,10 @@ impl Clock for RealClock {
 pub trait SerialIo {
     fn port_name(&self) -> String;
     fn is_open(&self) -> bool;
+    /// Hardware model inferred from the USB VID/PID, if known.
+    fn serial_target(&self) -> Option<ClockTarget> {
+        None
+    }
     fn write(&mut self, data: &[u8]) -> io::Result<()>;
     /// One line including its `\n`; whatever arrived (maybe nothing) after the read timeout.
     fn readline(&mut self) -> io::Result<Vec<u8>>;
@@ -156,6 +196,10 @@ pub trait Link {
     fn clock_ntp(&self) -> bool;
     /// Firmware build and protocol the clock reported on the last config read.
     fn version(&self) -> (Option<String>, Option<u32>);
+    /// Hardware target ("wfd" or "wfd2") reported by the clock or inferred from USB VID/PID.
+    fn target(&self) -> Option<String> {
+        None
+    }
     /// The clock's WiFi address, if known: reported over USB in CFG (`_ip`), the address in use
     /// over WiFi. Lets "Update clock" and a switch to WiFi skip the mDNS lookup.
     fn clock_ip(&self) -> Option<String>;

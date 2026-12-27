@@ -275,6 +275,7 @@ fn status_returns_state_and_config() {
         "link",
         "clock_ip",
         "clock_fw",
+        "clock_target",
         "clock_protocol",
         "clock_pw_set",
         "release",
