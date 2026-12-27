@@ -68,6 +68,9 @@ pub struct Ctx {
     /// the firmware this app ships (built into the exe) and its version
     pub release: Option<Release>,
     pub firmware: &'static [u8],
+    /// optional WFD2 (ESP32-S3) firmware shipped alongside WFD1
+    pub release_wfd2: Option<Release>,
+    pub firmware_wfd2: &'static [u8],
 }
 
 impl Ctx {
@@ -87,6 +90,24 @@ impl Ctx {
             stop: Arc::new(AtomicBool::new(false)),
             release,
             firmware,
+            release_wfd2: None,
+            firmware_wfd2: &[],
+        }
+    }
+
+    /// Attach a WFD2 (ESP32-S3) firmware image to be used when a WFD2 clock is connected.
+    pub fn with_wfd2(mut self, release: Option<Release>, firmware: &'static [u8]) -> Self {
+        self.release_wfd2 = release;
+        self.firmware_wfd2 = firmware;
+        self
+    }
+
+    /// The shipped release and OTA binary matching `target` ("wfd2" -> ESP32-S3, else WFD1 ESP32).
+    pub fn release_for(&self, target: Option<&str>) -> (Option<&Release>, &'static [u8]) {
+        if target == Some("wfd2") {
+            (self.release_wfd2.as_ref(), self.firmware_wfd2)
+        } else {
+            (self.release.as_ref(), self.firmware)
         }
     }
 

@@ -31,6 +31,7 @@ pub struct WifiLink {
     buf: Vec<String>,
     clock_ntp: bool,
     fw: Option<String>,
+    target: Option<String>,
     protocol: Option<u32>,
     pw_set: Option<bool>,
     ok_at: f64,
@@ -123,6 +124,7 @@ impl WifiLink {
             buf: Vec::new(),
             clock_ntp: false,
             fw: None,
+            target: None,
             protocol: None,
             pw_set: None,
             ok_at,
@@ -152,6 +154,7 @@ impl WifiLink {
         self.clock_ntp = st.get("ntp").is_some_and(truthy);
         self.pw_set = st.get("net").and_then(|n| n.get("key_required")).and_then(Value::as_bool);
         self.fw = st.get("fw").and_then(Value::as_str).map(str::to_owned);
+        self.target = st.get("target").and_then(Value::as_str).map(str::to_owned);
         self.protocol = st
             .get("protocol")
             .and_then(Value::as_u64)
@@ -241,6 +244,10 @@ impl Link for WifiLink {
 
     fn version(&self) -> (Option<String>, Option<u32>) {
         (self.fw.clone(), self.protocol)
+    }
+
+    fn target(&self) -> Option<String> {
+        self.target.clone()
     }
 
     fn clock_ip(&self) -> Option<String> {

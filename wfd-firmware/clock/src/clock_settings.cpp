@@ -193,6 +193,7 @@ void serialCfg(const String &json) {
   configJson(cfg.to<JsonObject>());
   if (out["warning"].is<JsonObject>()) cfg["_warning"] = out["warning"];
   cfg["_fw"] = FW_BUILD;                         // so the app sees the version over USB too
+  cfg["_target"] = FW_TARGET;                    // "wfd" (ESP32) or "wfd2" (ESP32-S3)
   cfg["_protocol"] = fwProtocol;
   cfg["_ip"] = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : String();   // "" off WiFi
   cfg["_pw"] = net.webPass.length() > 0;                // a web password is set (WEBPASS)
@@ -249,6 +250,7 @@ void configJson(JsonObject c) {
 
 void stateJson(JsonObject s) {
   s["fw"] = FW_BUILD;
+  s["target"] = FW_TARGET;
   s["protocol"] = fwProtocol;
   s["uptime_s"] = millis() / 1000;
   s["heap_free"] = ESP.getFreeHeap();

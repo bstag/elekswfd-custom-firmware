@@ -6,10 +6,12 @@
 //! a clock on the stock firmware (its settings are in the backup), wrong for one already on ours.
 //! [`plan`] writes the whole image to a stock clock and skips `nvs` on one that runs ours.
 
-/// Where the ESP32 bootloader finds the partition table.
+/// Where the ESP32 / ESP32-S3 bootloader finds the partition table.
 pub const PARTITION_TABLE: usize = 0x8000;
-/// The clock's flash size (4 MB): a backup is all of it.
+/// WFD1 clock's flash size (4 MB): a backup is all of it.
 pub const FLASH_SIZE: u32 = 0x40_0000;
+/// WFD2 clock's flash size (8 MB): a backup is all of it.
+pub const FLASH_SIZE_WFD2: u32 = 0x80_0000;
 
 /// One partition table entry.
 #[derive(Clone, Debug, PartialEq)]
@@ -51,10 +53,15 @@ pub fn nvs(image: &[u8]) -> Option<Partition> {
 /// A piece of the image to write: (flash address, bytes).
 pub type Segment<'a> = (u32, &'a [u8]);
 
-/// What to write for a clock that runs our firmware (`keep_settings`) or anything else.
+/// What to write for a WFD1 clock (4 MB) that runs our firmware (`keep_settings`) or anything else.
 /// Errors if the image has no settings partition to skip, or it lies outside the image.
 pub fn plan(image: &[u8], keep_settings: bool) -> Result<Vec<Segment<'_>>, String> {
-    if image.len() as u32 > FLASH_SIZE {
+    plan_for(image, keep_settings, FLASH_SIZE)
+}
+
+/// What to write for a clock with `flash_size` bytes of flash (`FLASH_SIZE` or `FLASH_SIZE_WFD2`).
+pub fn plan_for(image: &[u8], keep_settings: bool, flash_size: u32) -> Result<Vec<Segment<'_>>, String> {
+    if image.len() as u32 > flash_size {
         return Err("the image is bigger than the clock's flash".into());
     }
     if !keep_settings {

@@ -1,15 +1,17 @@
-"""Back up the clock's entire 4 MB flash over USB, so you can revert later.
+"""Back up the clock's entire flash over USB, so you can revert later.
 
     pip install esptool pyserial
     python backup_usb.py
 
+Supports both EleksWFD (ESP32, CH340, 4 MB) and EleksWFD2 (ESP32-S3, USB-Serial/JTAG, 8 MB).
 Writes firmware-backup/clock-backup-<timestamp>.bin. Keep it safe — it's the only way
 to restore YOUR clock exactly (backups from other clocks usually don't work, the stock
 firmware is tied to the chip's MAC). Restore with:
 
-    esptool --chip esp32 --port COMx write-flash 0x0 firmware-backup/clock-backup-<...>.bin
+    esptool --chip esp32   --port COMx write-flash 0x0 firmware-backup/clock-backup-<...>.bin  # WFD1
+    esptool --chip esp32s3 --port COMx write-flash 0x0 firmware-backup/clock-backup-<...>.bin  # WFD2
 
-Needs a USB 2.0 port (see docs/FLASHING.md). Reading 4 MB takes ~1–2 minutes.
+WFD1 needs a USB 2.0 port (see docs/FLASHING.md). Reading full flash takes ~1-2 minutes.
 """
 import datetime
 import json
@@ -20,22 +22,53 @@ from pathlib import Path
 from serial.tools import list_ports
 
 OUT_DIR = Path(__file__).parent.parent / "firmware-backup"
-CH340_VID, CH340_PID = 0x1A86, 0x7523    # the clock's USB-serial chip
+CH340_VID, CH340_PID = 0x1A86, 0x7523    # WFD1: CH340 USB-serial chip
+WFD2_VID, WFD2_PID = 0x303A, 0x1001      # WFD2: ESP32-S3 native USB-Serial/JTAG
 
+TARGETS = {
+    "wfd": {
+        "vid": CH340_VID,
+        "pid": CH340_PID,
+        "chip": "esp32",
+        "flash_size": 0x400000,
+        "flash_str": "4MB",
+        "boot_offset": "0x1000",
+        "merged": "wfd-clock-merged.bin",
+        "firmware": "wfd-clock-firmware.bin",
+        "version": "version.json",
+    },
+    "wfd2": {
+        "vid": WFD2_VID,
+        "pid": WFD2_PID,
+        "chip": "esp32s3",
+        "flash_size": 0x800000,
+        "flash_str": "8MB",
+        "boot_offset": "0x0",
+        "merged": "wfd2-clock-merged.bin",
+        "firmware": "wfd2-clock-firmware.bin",
+        "version": "version-wfd2.json",
+    },
+}
 
 DRIVER_URL = "https://www.wch-ic.com/downloads/CH341SER_EXE.html"
 
 
-def find_port():
+def find_device():
+    """Return (port, target) for a connected WFD1 or WFD2 clock, or (None, None)."""
     for p in list_ports.comports():
-        if p.vid == CH340_VID and p.pid == CH340_PID:
-            return p.device
-    return None
+        for name, cfg in TARGETS.items():
+            if p.vid == cfg["vid"] and p.pid == cfg["pid"]:
+                return p.device, name
+    return None, None
+
+
+def find_port():
+    return find_device()[0]
 
 
 def not_found_message():
     """Why there's no COM port for the clock: not plugged in, or plugged in without its driver."""
-    msg = "CH340 clock not found. Plug it into a USB 2.0 port."
+    msg = "WFD / WFD2 clock not found. Plug it in (WFD1 requires a USB 2.0 port)."
     if sys.platform != "win32":
         return msg
     try:   # present USB devices with the CH340's IDs, and Windows' problem code for each
@@ -56,19 +89,24 @@ def not_found_message():
             "run it, then unplug and replug the clock.")
 
 
-def backup(port=None):
-    port = port or find_port()
+def backup(port=None, target=None):
+    if not port or not target:
+        det_port, det_target = find_device()
+        port = port or det_port
+        target = target or det_target or "wfd"
     if not port:
         sys.exit(not_found_message())
+    cfg = TARGETS[target]
     OUT_DIR.mkdir(exist_ok=True)
     out = OUT_DIR / f"clock-backup-{datetime.datetime.now():%Y%m%d-%H%M%S}.bin"
-    print(f"Backing up full flash from {port} -> {out.name} (takes ~1-2 min)...")
-    rc = subprocess.run([sys.executable, "-m", "esptool", "--chip", "esp32", "--port", port,
-                         "--baud", "460800", "read-flash", "0", "0x400000", str(out)]).returncode
+    print(f"Backing up full {cfg['flash_str']} flash ({cfg['chip']}) from {port} -> {out.name} (takes ~1-2 min)...")
+    rc = subprocess.run([sys.executable, "-m", "esptool", "--chip", cfg["chip"], "--port", port,
+                         "--baud", "460800", "read-flash", "0", hex(cfg["flash_size"]), str(out)]).returncode
     if rc == 0:
         print(f"\nBackup saved: {out}")
         return out
-    print("\nBackup failed — use a USB 2.0 port and retry. See docs/FLASHING.md.")
+    hint = " — use a USB 2.0 port and retry. See docs/FLASHING.md." if target == "wfd" else "."
+    print(f"\nBackup failed{hint}")
     sys.exit(rc)
 
 

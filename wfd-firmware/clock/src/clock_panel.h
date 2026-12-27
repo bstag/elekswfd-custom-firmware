@@ -19,6 +19,7 @@ static const uint8_t DAY_THU_BYTE=24, DAY_THU_MASK=0x0c;
 static const uint8_t DAY_FRI_BYTE=25, DAY_FRI_MASK=0x30;
 static const uint8_t DAY_SAT_BYTE=25, DAY_SAT_MASK=0xc0;
 static const uint8_t DAY_SUN_BYTE=25, DAY_SUN_MASK=0x01;
+static const uint8_t DAY_SUN_BYTE2=1, DAY_SUN_MASK2=0x04;   // right half of SUN (shares byte 1 with alnum_1)
 
 static const uint8_t BAR_CPU_BYTE[20]={34,34,34,34,34,34,34,35,35,35,35,35,35,35,35,40,40,40,40,40};
 static const uint8_t BAR_CPU_MASK[20]={0x20,0x40,0x80,0x01,0x02,0x04,0x08,0x10,0x20,0x40,0x80,0x01,0x02,0x04,0x08,0x10,0x20,0x40,0x80,0x01};

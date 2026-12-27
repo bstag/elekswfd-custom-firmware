@@ -6,7 +6,10 @@
 //! here", opening a link), so tests run the logic against fakes; the plain functions use
 //! [`RealNet`].
 
-use super::{CH340_PID, CH340_VID, Clock, HTTP_TIMEOUT, HttpApi, Link, MDNS_TIMEOUT, UreqHttp, WifiLink};
+use super::{
+    CH340_PID, CH340_VID, Clock, ClockTarget, HTTP_TIMEOUT, HttpApi, Link, MDNS_TIMEOUT, UreqHttp,
+    WFD2_PID, WFD2_VID, WifiLink,
+};
 use crate::ctx::Ctx;
 use std::fmt;
 use std::io;
@@ -25,14 +28,17 @@ pub fn avoid_port(name: &str) {
     *AVOID.lock().unwrap_or_else(|e| e.into_inner()) = Some(name.to_string());
 }
 
-/// The clock's serial port (CH340), if plugged in.
-pub fn find_port() -> Option<String> {
-    let ports: Vec<String> = serialport::available_ports()
+/// The clock's serial port and model (WFD1 CH340 or WFD2 ESP32-S3 USB-Serial/JTAG), if plugged in.
+pub fn find_device() -> Option<(String, ClockTarget)> {
+    let ports: Vec<(String, ClockTarget)> = serialport::available_ports()
         .ok()?
         .into_iter()
         .filter_map(|p| match p.port_type {
             serialport::SerialPortType::UsbPort(u) if u.vid == CH340_VID && u.pid == CH340_PID => {
-                Some(p.port_name)
+                Some((p.port_name, ClockTarget::Wfd))
+            }
+            serialport::SerialPortType::UsbPort(u) if u.vid == WFD2_VID && u.pid == WFD2_PID => {
+                Some((p.port_name, ClockTarget::Wfd2))
             }
             _ => None,
         })
@@ -40,9 +46,14 @@ pub fn find_port() -> Option<String> {
     let avoid = AVOID.lock().unwrap_or_else(|e| e.into_inner()).clone();
     ports
         .iter()
-        .find(|p| Some(*p) != avoid.as_ref())
+        .find(|(p, _)| Some(p) != avoid.as_ref())
         .or(ports.first())
         .cloned()
+}
+
+/// The clock's serial port (WFD1 or WFD2), if plugged in.
+pub fn find_port() -> Option<String> {
+    find_device().map(|(p, _)| p)
 }
 
 // ------------------------------------------------------------------ the network seam

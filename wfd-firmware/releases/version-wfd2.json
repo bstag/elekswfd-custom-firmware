@@ -1,0 +1,6 @@
+{
+  "fw": "wfd-clock Dec 27 2026 09:28:55",
+  "protocol": 6,
+  "target": "wfd2",
+  "chip": "esp32s3"
+}

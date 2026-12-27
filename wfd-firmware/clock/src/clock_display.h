@@ -6,6 +6,8 @@
 void tmCmd(uint8_t c);
 void tmInit(uint8_t pwm);
 uint8_t bcd2dec(uint8_t v);
+void rtcInit();
+bool rtcHasHardware();
 bool rtcRead(uint8_t *o);
 uint8_t rtcStatus();
 void rtcSet(int yy, int mo, int dd, int dow, int hh, int mi, int ss);

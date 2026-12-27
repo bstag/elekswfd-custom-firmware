@@ -6,6 +6,7 @@
 // setup(), loop() and the build stamp.
 #include <Arduino.h>
 #include <Wire.h>
+#include "board_pins.h"
 #include "clock_state.h"
 #include "grid_engine.h"
 #include "buttons_alerts.h"
@@ -25,20 +26,24 @@
 //   6 mic_sampling setting; /api/status and GET /api/frames need the web password when one is set
 #define WFD_PROTOCOL 6
 const char *FW_BUILD = "wfd-clock " __DATE__ " " __TIME__;
+#ifdef WFD2
+const char *FW_TARGET = "wfd2";
+#else
+const char *FW_TARGET = "wfd";
+#endif
 const int fwProtocol = WFD_PROTOCOL;
 
-static const int SDA_PIN = 21, SCL_PIN = 22;
 static grid::Engine gEng(esp_random);
 static uint32_t gaStep = 0;
 static String line;
 
 void setup() {
   Serial.begin(115200);
-  pinMode(25, INPUT);
-  pinMode(26, INPUT);
-  pinMode(27, INPUT);
+  for (int i = 0; i < 3; i++) pinMode(BTN_PINS[i], BTN_PIN_MODE);
+  if (BUZZER_PIN >= 0) pinMode(BUZZER_PIN, OUTPUT);
   Wire.begin(SDA_PIN, SCL_PIN, 100000);
   delay(100);
+  rtcInit();
   tmInit(6);
   prefsLoad();                          // every saved setting (nvs_store.cpp)
   tmCmd(0xB0 | ((disp.brightness - 1) & 0x0F));
@@ -46,7 +51,8 @@ void setup() {
   gEng.bands = micState.bands;
   xTaskCreatePinnedToCore(micTask, "mic", 4096, nullptr, 1, nullptr, 0);
   wifiBegin();
-  Serial.printf("wfd-clock ready, style %d, bright %d, grid %d auto %d, msg mode %d auto %d, wifi %s\n",
+  Serial.printf("wfd-clock ready (%s, rtc %s), style %d, bright %d, grid %d auto %d, msg mode %d auto %d, wifi %s\n",
+                FW_TARGET, rtcHasHardware() ? "ds3231" : "soft",
                 disp.style, disp.brightness, standalone.gaN, standalone.gaAuto, standalone.msgMode,
                 standalone.omAuto, net.apMode ? "setup-AP" : "connecting");
 }

@@ -136,7 +136,8 @@ void wifiLoop() {
       ntpToRtc();
     }
     weatherApply();
-    if (net.ntpSynced && (wx.lastFetch == 0 || millis() - wx.lastFetch > 900000UL)) {  // weather every 15 min
+    uint32_t wxInterval = wx.lastFetchOk ? 900000UL : 60000UL;   // 15 min normally, 60 s after a failed fetch
+    if (net.ntpSynced && (wx.lastFetch == 0 || millis() - wx.lastFetch > wxInterval)) {
       if (netWeatherFetch()) wx.lastFetch = millis() | 1;   // (not started: asked again next pass)
       else if (wx.lat.length() == 0) wx.lastFetch = millis() | 1;   // no location: nothing to fetch
     }

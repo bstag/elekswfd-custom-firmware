@@ -219,8 +219,9 @@ fn job(ctx: &Ctx, hooks: &OtaHooks) -> Result<String, String> {
         // the clock is there but wants its web password: the same reason the dashboard shows
         locked => locked.to_string(),
     })?;
-    let data = ctx.firmware;
-    let want = match &ctx.release {
+    let target = ctx.state().clock_target.clone();
+    let (release, data) = ctx.release_for(target.as_deref());
+    let want = match release {
         Some(r) if !data.is_empty() => r.fw.clone(),
         _ => return Err("no firmware shipped with the app".into()),
     };

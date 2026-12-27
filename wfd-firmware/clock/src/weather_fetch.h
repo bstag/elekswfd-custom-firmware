@@ -8,6 +8,7 @@ struct Weather {
   String lat, lon;                    // location (saved; empty = none)
   int units = 0;                      // setting: 0=F 1=C (saved)
   uint32_t lastFetch = 0;
+  bool lastFetchOk = true;            // false after a failed fetch -> retry in 60 s instead of 15 min
   int code = 0, temp = 0, unit = 0;   // code 0=none 1=sunny 2=cloud 3=rains; unit 0=F 1=C
   Stamp time;                         // last weather (WX from the PC or our own fetch)
   int scene = -1;                     // grid::Scene from our own fetch (WMO code + day/night), -1 = none yet

@@ -19,8 +19,8 @@ The Rust app: download the zip from the [latest release](https://github.com/bsta
 Rust from [rustup.rs](https://rustup.rs)):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File wfd-app\install.ps1   # build, install, start at login
-cd wfd-app; cargo run --release -- --no-browser                 # or run it by hand
+powershell -ExecutionPolicy Bypass -File wfd-app\install.ps1   # build, install, start at login (Windows)
+cd wfd-app; cargo run --release -- --no-browser                 # or run it by hand (Windows / Linux)
 ```
 It installs to `%LOCALAPPDATA%\WFD Clock\` (settings: `wfd_config.json` there). Run the
 installer again after pulling changes.
@@ -48,9 +48,10 @@ Dashboard: **http://127.0.0.1:8737**. Add `--no-browser` to not auto‑open.
 
 ## How it drives the clock
 
-A worker thread connects to the CH340 port (auto‑found by VID/PID `1A86:7523`), then at
-~30 fps sends `SPEC`, and as needed `BARS`, `WX`, `MSG`, `GRID`, `ICON`, `LOGO`,
-`STYLE`, `BRIGHT`, `GEO`, plus `SET` every 10 min. Uploads (`Save to clock`) go through
+A worker thread auto‑finds the clock's USB port by VID/PID — **WFD1** CH340 (`1A86:7523`,
+opened with DTR/RTS low) or **WFD2** ESP32‑S3 USB‑Serial/JTAG (`303A:1001`, opened with RTS low
+and DTR high so it doesn't reset) — then at ~30 fps sends `SPEC`, and as needed `BARS`, `WX`,
+`MSG`, `GRID`, `ICON`, `LOGO`, `STYLE`, `BRIGHT`, `GEO`, plus `SET` every 10 min. Uploads (`Save to clock`) go through
 `GANIM` (built‑in grid animation, by name), `GCLR/GADD/GCOMMIT` (drawn grid frames) and `OMTEXT`
 (offline message text). It reconnects automatically if the clock
 is unplugged.
@@ -170,10 +171,12 @@ with the app).
 
 The clock still needs power, so a USB charger is enough once the app uses WiFi.
 
-**Firmware updates:** the Connection section shows the clock's firmware next to the one this app
-ships (`wfd-firmware/releases/`). It warns if the clock is older than the app expects (protocol),
-and **Update clock** uploads the shipped build over WiFi (this works while the display runs over
-USB too). The app then watches the clock until it reports the new build. That takes about 20 s.
+**Firmware updates:** the Connection section shows the clock's firmware next to the matching
+build this app ships (`wfd-clock-firmware.bin` for WFD1, `wfd2-clock-firmware.bin` for WFD2,
+selected automatically from `state.target` / `_target`). It warns if the clock is older than the
+app expects (protocol), and **Update clock** uploads the matching build over WiFi (this works
+while the display runs over USB too). The app then watches the clock until it reports the new
+build. That takes about 20 s.
 
 ![connection and firmware](assets/dashboard-firmware.jpg)
 

@@ -10,7 +10,9 @@ The main loop, ~every 250 ms (and on every serial command), rebuilds the 42‑by
 TM1680 RAM from scratch and flushes it. Each panel region is drawn only if it's being
 driven; stale regions clear. Priorities and sources:
 
-- **Time / weekday** — always, from the DS3231 (kept correct by NTP and/or the app).
+- **Time / weekday** — always, from the DS3231 on WFD1 or a crystal‑backed 64‑bit
+  `esp_timer_get_time()` software clock on WFD2 (auto‑detected at boot via `rtcInit()`, kept
+  correct by NTP and/or the app).
 - **Live regions** (spectrum, bars, message, grid, icons, logo, weather) — shown while a
   corresponding command arrived recently (≈1.5 s window). These "last seen" times start
   as *never* (`Stamp` in `clock_state.h`), so nothing counts as live right after boot.
@@ -38,7 +40,8 @@ sees only the groups whose headers it includes.
 
 | File | Holds |
 |---|---|
-| `main.cpp` | `setup()`, `loop()`, `WFD_PROTOCOL` and the `FW_BUILD` stamp |
+| `board_pins.h` | WFD1 (ESP32) vs WFD2 (ESP32‑S3, `#ifdef WFD2`) GPIO pin assignments |
+| `main.cpp` | `setup()`, `loop()`, `WFD_PROTOCOL`, `FW_TARGET` (`wfd` / `wfd2`) and the `FW_BUILD` stamp |
 | `clock_state.h/.cpp` | the shared groups above, `Stamp` |
 | `nvs_store.h/.cpp` | every value saved in flash: one table of NVS key, type and default, used to load them all at boot (`prefsLoad`) and to save one (`prefSave`) |
 | `clock_display.h/.cpp` | TM1680 and DS3231 over I2C, `draw()`, 14‑seg text rendering, brightness/style, the info notice |
@@ -226,11 +229,12 @@ shows it as `state.weather.forecast` (`[{day, hi, lo, scene}]`, today first).
 
 Up to 4 alarms, each with a time and weekdays, and a countdown timer: settings `alarms` and
 `timer`, so they're set from the dashboard, `/api/set` or the app, and they run on the clock with
-the PC off (alarms are saved in NVS; a timer doesn't survive a restart). The clock has no
-speaker, so an alarm or a finished timer is an **alert**: the whole panel flashes (all LEDs, then
-`ALARM` / `TIMER` on the message line) until any of the three buttons is pressed, the `alert`
-setting is set to `false`, or 5 minutes pass. Each alarm fires once in its minute, by the RTC's
-local time. A running timer counts down on the message line (`  4:59`, ` 1H05M`) over whatever
+the PC off (alarms are saved in NVS; a timer doesn't survive a restart). An alarm or a finished
+timer raises an **alert**: the whole panel flashes (all LEDs, then `ALARM` / `TIMER` on the
+message line) — and on WFD2, the built‑in buzzer on GPIO33 also pulses (2400 Hz double‑beep for
+alarms, 2000/2600 Hz two‑tone for timers) — until any of the three buttons is pressed, the
+`alert` setting is set to `false`, or 5 minutes pass. Each alarm fires once in its minute, by
+the RTC's local time. A running timer counts down on the message line (`  4:59`, ` 1H05M`) over whatever
 it would show. `/api/status` reports `state.timer` (seconds left) and `state.alert` (`alarm`,
 `timer` or empty); serial prints `ALERT alarm|timer|off`. The logic (when an alarm is due, the
 texts, reading the forecast) is `src/extras.h`, compiled and tested on the PC like the other
@@ -362,8 +366,9 @@ is unchanged and they leave it alone on a clock that already runs this firmware)
 whole `wfd-clock-merged.bin` at 0x0 by hand (esptool, or `flash_usb.py --wipe-settings`)
 erases them, because the image fills `nvs` with 0xFF.
 
-## Partition table (`partitions_wfd.csv`, 4 MB, dual‑OTA)
+## Partition tables (dual‑OTA)
 
+**WFD1 (`partitions_wfd.csv`, 4 MB):**
 ```
 nvs      data nvs     0x9000   0x5000
 otadata  data ota     0xe000   0x2000
@@ -372,7 +377,18 @@ app1     app  ota_1   0x1F0000 0x1E0000
 spiffs   data spiffs  0x3D0000 0x30000
 ```
 
-Two app slots are mandatory for OTA. The app is ~1 MB, well within a 1.875 MB slot.
+**WFD2 (`partitions_wfd2.csv`, 8 MB):**
+```
+nvs      data nvs      0x9000   0x5000
+otadata  data ota      0xe000   0x2000
+app0     app  ota_0    0x10000  0x330000
+app1     app  ota_1    0x340000 0x330000
+spiffs   data spiffs   0x670000 0x180000
+coredump data coredump 0x7f0000 0x10000
+```
+
+Two app slots are mandatory for OTA. Both layouts keep `nvs` at `0x9000` (`0x5000`) and
+`otadata` at `0xe000` (`0x2000`).
 
 ## Host tests
 
@@ -414,16 +430,17 @@ Both headers are committed, so a fresh clone builds as-is.
 
 ## Making the release binaries
 
-After `pio run` in `wfd-firmware/clock`, refresh `wfd-firmware/releases/`:
+After `pio run -e wfd` and/or `pio run -e wfd2` in `wfd-firmware/clock`, refresh `wfd-firmware/releases/`:
 
 ```bash
-python wfd-firmware/make_release.py
+python wfd-firmware/make_release.py all    # or: wfd | wfd2
 ```
 
-It writes `wfd-clock-firmware.bin` (the OTA image), `wfd-clock-merged.bin` (bootloader, partitions,
-boot_app0 and the app, for the first USB flash at 0x0) and `version.json` (build stamp and
-protocol, which the PC app reads to offer updates). It merges with `--flash_freq 80m`; without
-that, esptool rewrites the bootloader header to 40 MHz.
+For each target it writes the OTA image (`wfd-clock-firmware.bin` / `wfd2-clock-firmware.bin`),
+the merged USB image (`wfd-clock-merged.bin` with bootloader at `0x1000` / `wfd2-clock-merged.bin`
+with bootloader at `0x0`), and `version.json` / `version-wfd2.json` (build stamp and protocol,
+which the PC app reads to offer matching updates). It merges with `--flash-freq 80m` so esptool
+keeps the 80 MHz bootloader header.
 
 ## Upload log
 
@@ -443,12 +460,14 @@ A healthy upload of the ~1.1 MB image is ~790 pieces in ~16 s with pauses under 
 
 ## Versions
 
-`/api/status` reports `state.fw` (the build stamp) and `state.protocol` (`WFD_PROTOCOL` in
-`main.cpp`); `CFG` reports them as `_fw` / `_protocol`, plus the clock's WiFi address as `_ip` (empty when it isn't on WiFi) whether a web password is set as `_pw` and whether it has internet time as `_ntp`, so the app sees them over USB too. Bump
-`WFD_PROTOCOL` together with `PROTOCOL` in `wfd-app/src/config.rs` whenever commands, settings
-or the API change in a way the app depends on. A host test fails if `releases/version.json`
-disagrees with `main.cpp`; `wfd-app/tests/firmware_sync.rs` fails if the app's constant differs
-from the firmware's, so bump both together.
+`/api/status` reports `state.fw` (the build stamp), `state.target` (`"wfd"` or `"wfd2"`), and
+`state.protocol` (`WFD_PROTOCOL` in `main.cpp`); `CFG` reports them as `_fw` / `_target` /
+`_protocol`, plus the clock's WiFi address as `_ip` (empty when it isn't on WiFi), whether a web
+password is set as `_pw`, and whether it has internet time as `_ntp`, so the app sees them over
+USB too. Bump `WFD_PROTOCOL` together with `PROTOCOL` in `wfd-app/src/config.rs` whenever
+commands, settings or the API change in a way the app depends on. A host test fails if
+`releases/version.json` disagrees with `main.cpp`; `wfd-app/tests/firmware_sync.rs` fails if the
+app's constant differs from the firmware's, so bump both together.
 Protocol 4 added the `weather` animation and the `weather_scene` setting; protocol 5 the
 `alarms`, `timer` and `alert` settings and the forecast; protocol 6 the `mic_sampling` setting,
 and `GET /api/status` and `GET /api/frames` asking for the web password when one is set.
