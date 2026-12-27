@@ -26,6 +26,11 @@
 //   6 mic_sampling setting; /api/status and GET /api/frames need the web password when one is set
 #define WFD_PROTOCOL 6
 const char *FW_BUILD = "wfd-clock " __DATE__ " " __TIME__;
+#ifdef WFD2
+const char *FW_TARGET = "wfd2";
+#else
+const char *FW_TARGET = "wfd";
+#endif
 const int fwProtocol = WFD_PROTOCOL;
 
 static grid::Engine gEng(esp_random);
@@ -46,8 +51,9 @@ void setup() {
   gEng.bands = micState.bands;
   xTaskCreatePinnedToCore(micTask, "mic", 4096, nullptr, 1, nullptr, 0);
   wifiBegin();
-  Serial.printf("wfd-clock ready (rtc %s), style %d, bright %d, grid %d auto %d, msg mode %d auto %d, wifi %s\n",
-                rtcHasHardware() ? "ds3231" : "soft", disp.style, disp.brightness, standalone.gaN, standalone.gaAuto, standalone.msgMode,
+  Serial.printf("wfd-clock ready (%s, rtc %s), style %d, bright %d, grid %d auto %d, msg mode %d auto %d, wifi %s\n",
+                FW_TARGET, rtcHasHardware() ? "ds3231" : "soft",
+                disp.style, disp.brightness, standalone.gaN, standalone.gaAuto, standalone.msgMode,
                 standalone.omAuto, net.apMode ? "setup-AP" : "connecting");
 }
 

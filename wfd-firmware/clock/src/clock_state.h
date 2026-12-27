@@ -30,6 +30,7 @@ struct LoopStat {
 extern LoopStat loopStat;
 
 extern const char *FW_BUILD;          // "wfd-clock <date> <time>" (main.cpp)
+extern const char *FW_TARGET;         // "wfd" (ESP32) or "wfd2" (ESP32-S3) (main.cpp)
 extern const int fwProtocol;          // WFD_PROTOCOL (main.cpp)
 
 #define N_STYLES 5
