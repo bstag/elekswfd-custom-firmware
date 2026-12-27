@@ -151,6 +151,8 @@ void weatherApply() {
     wx.time.mark();
     disp.dirty = true;
   }
+  wx.lastFetchOk = r.ok;
+  wx.lastFetch = millis() | 1;
   wxDone = false;
   wxBusy = false;
 }
